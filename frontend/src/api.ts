@@ -20,18 +20,29 @@ export function setBackendUrl(url: string): void {
   localStorage.setItem(STORAGE_URL_KEY, url.trim().replace(/\/+$/, ''));
 }
 
+const RAW_TUNNEL_CONFIG_URL =
+  'https://raw.githubusercontent.com/marco-3443/mc-control-panel/main/frontend/public/tunnel-config.json';
+
 export async function resolveBackendUrl(): Promise<{ url: string; online: boolean }> {
   let resolved = '';
-  try {
-    const res = await fetch(`./tunnel-config.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (res.ok) {
-      const data = (await res.json()) as { backendUrl?: string };
-      if (data.backendUrl && data.backendUrl.trim()) {
-        resolved = data.backendUrl.trim().replace(/\/+$/, '');
+  const urlsToTry = [
+    `${RAW_TUNNEL_CONFIG_URL}?t=${Date.now()}`,
+    `./tunnel-config.json?t=${Date.now()}`,
+  ];
+
+  for (const configUrl of urlsToTry) {
+    try {
+      const res = await fetch(configUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { backendUrl?: string };
+        if (data.backendUrl && data.backendUrl.trim()) {
+          resolved = data.backendUrl.trim().replace(/\/+$/, '');
+          break;
+        }
       }
+    } catch {
+      // Try next fallback
     }
-  } catch {
-    // Ignore static config fetch failure
   }
 
   if (!resolved && window.location.hostname === 'localhost') {

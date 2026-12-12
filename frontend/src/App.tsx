@@ -62,8 +62,10 @@ export function App() {
     });
   }, []);
 
-  const initConnection = useCallback(async () => {
-    setCheckingBackend(true);
+  const initConnection = useCallback(async (silent = false): Promise<boolean> => {
+    if (!silent) {
+      setCheckingBackend(true);
+    }
     const { url, online } = await resolveBackendUrl();
     setBackendOnline(online);
     setTunnelUrl(url);
@@ -72,7 +74,7 @@ export function App() {
     if (!online) {
       setCheckingBackend(false);
       setBooting(false);
-      return;
+      return false;
     }
 
     try {
@@ -82,7 +84,7 @@ export function App() {
         setAuthToken('');
         setCheckingBackend(false);
         setBooting(false);
-        return;
+        return true;
       }
     } catch {
       // Ignore if setup-status is unavailable
@@ -91,7 +93,7 @@ export function App() {
     if (!token) {
       setCheckingBackend(false);
       setBooting(false);
-      return;
+      return true;
     }
 
     try {
@@ -104,10 +106,30 @@ export function App() {
       setCheckingBackend(false);
       setBooting(false);
     }
+    return true;
   }, [loadServers]);
 
   useEffect(() => {
-    void initConnection();
+    let cancelled = false;
+    let retryCount = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const attempt = async (silent: boolean) => {
+      const ok = await initConnection(silent);
+      if (!ok && !cancelled && retryCount < 7) {
+        retryCount += 1;
+        timer = setTimeout(() => {
+          void attempt(true);
+        }, 2000);
+      }
+    };
+
+    void attempt(false);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [initConnection]);
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) || null;
