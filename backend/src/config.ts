@@ -17,6 +17,9 @@ export const config = {
   discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
   enableTunnel: process.env.ENABLE_TUNNEL !== 'false',
   cloudflaredPath: process.env.CLOUDFLARED_PATH || '',
+  githubToken: process.env.GITHUB_TOKEN || '',
+  githubRepo: process.env.GITHUB_REPO || 'marco-3443/mc-control-panel',
+  githubBranch: process.env.GITHUB_BRANCH || 'main',
 };
 
 for (const dir of [config.dataDir, config.serversDir, config.backupsDir, config.binDir]) {

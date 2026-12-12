@@ -1,75 +1,42 @@
 import { useState, type FormEvent } from 'react';
-import { api, getBackendUrl, setAuthToken, setBackendUrl } from '../api';
-import { browserStorage, type TunnelProfile } from '../storage';
+import { api, setAuthToken } from '../api';
 import type { User } from '../types';
 
 interface Props {
-  onAuthenticated: (user: User, tunnelUrl: string) => void;
+  backendOnline: boolean;
+  checkingBackend: boolean;
+  onRetryConnect: () => void;
+  onAuthenticated: (user: User) => void;
 }
 
-export function GatewayLogin({ onAuthenticated }: Props) {
-  const [profiles, setProfiles] = useState<TunnelProfile[]>(() => browserStorage.getTunnelProfiles());
-  const [urlInput, setUrlInput] = useState(
-    getBackendUrl() || profiles[0]?.url || 'http://localhost:3001'
-  );
-  const [profileLabel, setProfileLabel] = useState('');
-  const [pingStatus, setPingStatus] = useState<'idle' | 'checking' | 'ok' | 'error'>('idle');
-  const [pingMessage, setPingMessage] = useState('');
-  const [username, setUsername] = useState('admin');
+export function GatewayLogin({
+  backendOnline,
+  checkingBackend,
+  onRetryConnect,
+  onAuthenticated,
+}: Props) {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function handleTestConnection() {
-    setPingStatus('checking');
-    setPingMessage('جاري فحص الاتصال بالعقدة المحلية...');
-    setError('');
-    try {
-      const cleanUrl = urlInput.trim().replace(/\/+$/, '');
-      const health = await api.health(cleanUrl);
-      setBackendUrl(cleanUrl);
-      setProfiles(browserStorage.saveTunnelProfile(cleanUrl, profileLabel));
-      setPingStatus('ok');
-      setPingMessage(
-        health.tunnel?.url
-          ? `متصل بنجاح — النفق النشط: ${health.tunnel.url}`
-          : 'متصل بالعقدة المحلية بنجاح'
-      );
-    } catch (err) {
-      setPingStatus('error');
-      setPingMessage((err as Error).message || 'تعذر الوصول إلى الرابط المدخل');
-    }
-  }
-
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
+    if (!backendOnline) {
+      setError('الخادم المحلي غير متصل حالياً، يرجى التأكد من تشغيل برنامج الاستضافة على الجهاز.');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
-      const cleanUrl = urlInput.trim().replace(/\/+$/, '');
-      if (!cleanUrl) {
-        throw new Error('يرجى إدخال رابط الوكيل المحلي أو رابط Cloudflare Tunnel');
-      }
-      setBackendUrl(cleanUrl);
-      setProfiles(browserStorage.saveTunnelProfile(cleanUrl, profileLabel));
       const res = await api.login(username.trim(), password);
       setAuthToken(res.token);
-      onAuthenticated(res.user, cleanUrl);
+      onAuthenticated(res.user);
     } catch (err) {
-      setError((err as Error).message || 'فشل تسجيل الدخول');
+      setError((err as Error).message || 'اسم المستخدم أو كلمة المرور غير صحيحة');
     } finally {
       setLoading(false);
     }
-  }
-
-  function handleSelectProfile(url: string) {
-    setUrlInput(url);
-    setPingStatus('idle');
-    setPingMessage('');
-  }
-
-  function handleRemoveProfile(url: string) {
-    setProfiles(browserStorage.removeTunnelProfile(url));
   }
 
   return (
@@ -86,89 +53,12 @@ export function GatewayLogin({ onAuthenticated }: Props) {
           </span>
         </div>
 
-        <p style={{ color: 'var(--ink-body)', fontSize: 13 }}>
-          أدخل رابط نفق Cloudflare السريع (<span style={{ fontFamily: 'var(--font-mono)' }}>*.trycloudflare.com</span>) أو
-          اختر عقدة محفوظة للاتصال بوكيل الاستضافة ثم سجّل الدخول.
-        </p>
-
-        {profiles.length > 0 && (
-          <div className="form-field">
-            <span className="form-label">الروابط المحفوظة سابقاً</span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {profiles.map((prof) => (
-                <div
-                  key={prof.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '6px 10px',
-                    borderRadius: 'var(--radius-sm)',
-                    backgroundColor: 'var(--bg-sidebar)',
-                    border: '1px solid var(--border-chip)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    style={{
-                      textAlign: 'right',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 12,
-                      color: urlInput === prof.url ? 'var(--status-online)' : 'var(--ink-secondary)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      flex: 1,
-                    }}
-                    onClick={() => handleSelectProfile(prof.url)}
-                  >
-                    {prof.label}
-                  </button>
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    style={{ color: 'var(--status-offline)' }}
-                    onClick={() => handleRemoveProfile(prof.url)}
-                  >
-                    حذف
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="form-field">
-          <label className="form-label" htmlFor="gatewayUrl">
-            رابط الوكيل المحلي (Cloudflare Tunnel URL)
-          </label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              id="gatewayUrl"
-              type="url"
-              className="field-input"
-              style={{ direction: 'ltr', textAlign: 'left', fontFamily: 'var(--font-mono)' }}
-              placeholder="https://example.trycloudflare.com"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-            />
-            <button type="button" className="btn" onClick={handleTestConnection}>
-              فحص
+        {!checkingBackend && !backendOnline && (
+          <div className="alert-box error" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span>الخادم المحلي غير متصل حالياً، يرجى التأكد من تشغيل برنامج الاستضافة على الجهاز.</span>
+            <button type="button" className="btn btn-sm" onClick={onRetryConnect}>
+              إعادة فحص الاتصال
             </button>
-          </div>
-          <input
-            type="text"
-            className="field-input"
-            placeholder="اسم اختياري للعقدة (مثال: سيرفر المنزل)"
-            value={profileLabel}
-            onChange={(e) => setProfileLabel(e.target.value)}
-          />
-        </div>
-
-        {pingMessage && (
-          <div className={`alert-box ${pingStatus === 'ok' ? 'success' : pingStatus === 'error' ? 'error' : ''}`}>
-            {pingMessage}
           </div>
         )}
 
@@ -181,6 +71,7 @@ export function GatewayLogin({ onAuthenticated }: Props) {
               id="loginUser"
               type="text"
               className="field-input"
+              placeholder="admin"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
@@ -204,8 +95,17 @@ export function GatewayLogin({ onAuthenticated }: Props) {
 
           {error && <div className="alert-box error">{error}</div>}
 
-          <button type="submit" className="btn btn-start" disabled={loading} style={{ width: '100%' }}>
-            {loading ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول والاتصال'}
+          <button
+            type="submit"
+            className="btn btn-start"
+            disabled={loading || checkingBackend || !backendOnline}
+            style={{ width: '100%' }}
+          >
+            {checkingBackend
+              ? 'جاري التحقق من الخادم...'
+              : loading
+              ? 'جاري تسجيل الدخول...'
+              : 'تسجيل الدخول'}
           </button>
         </form>
       </div>

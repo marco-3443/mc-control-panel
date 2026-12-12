@@ -16,6 +16,15 @@ if %errorlevel% neq 0 (
 
 cd /d "%~dp0backend"
 
+if not exist ".env" (
+  if exist ".env.example" (
+    copy ".env.example" ".env" >nul
+    echo [INFO] Created backend\.env from .env.example.
+    echo [ACTION REQUIRED] Please set GITHUB_TOKEN inside backend\.env to enable automatic GitHub Pages tunnel sync.
+    echo.
+  )
+)
+
 if not exist "node_modules" (
   echo [INFO] Installing backend dependencies...
   call npm install

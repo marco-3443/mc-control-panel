@@ -20,6 +20,38 @@ export function setBackendUrl(url: string): void {
   localStorage.setItem(STORAGE_URL_KEY, url.trim().replace(/\/+$/, ''));
 }
 
+export async function resolveBackendUrl(): Promise<{ url: string; online: boolean }> {
+  let resolved = '';
+  try {
+    const res = await fetch(`./tunnel-config.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = (await res.json()) as { backendUrl?: string };
+      if (data.backendUrl && data.backendUrl.trim()) {
+        resolved = data.backendUrl.trim().replace(/\/+$/, '');
+      }
+    }
+  } catch {
+    // Ignore static config fetch failure
+  }
+
+  if (!resolved && window.location.hostname === 'localhost') {
+    resolved = 'http://localhost:3001';
+  }
+
+  if (!resolved) {
+    setBackendUrl('');
+    return { url: '', online: false };
+  }
+
+  setBackendUrl(resolved);
+  try {
+    await api.health(resolved);
+    return { url: resolved, online: true };
+  } catch {
+    return { url: resolved, online: false };
+  }
+}
+
 export function getAuthToken(): string {
   return localStorage.getItem(STORAGE_TOKEN_KEY) || '';
 }

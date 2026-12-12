@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, getAuthToken, getBackendUrl, setAuthToken } from './api';
+import { api, getAuthToken, getBackendUrl, resolveBackendUrl, setAuthToken } from './api';
 import { browserStorage } from './storage';
 import { BackupsTab } from './components/BackupsTab';
 import { ConsoleTab } from './components/ConsoleTab';
@@ -28,6 +28,8 @@ function formatBytesToGb(bytes: number): string {
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [checkingBackend, setCheckingBackend] = useState(true);
   const [tunnelUrl, setTunnelUrl] = useState(getBackendUrl());
 
   const [servers, setServers] = useState<ServerItem[]>(() => browserStorage.getCachedServers());
@@ -59,26 +61,34 @@ export function App() {
     });
   }, []);
 
-  useEffect(() => {
+  const initConnection = useCallback(async () => {
+    setCheckingBackend(true);
+    const { url, online } = await resolveBackendUrl();
+    setBackendOnline(online);
+    setTunnelUrl(url);
+
     const token = getAuthToken();
-    const url = getBackendUrl();
-    if (!token || !url) {
+    if (!online || !token) {
+      setCheckingBackend(false);
       setBooting(false);
       return;
     }
-    void (async () => {
-      try {
-        const [meRes, healthRes] = await Promise.all([api.me(), api.health()]);
-        setUser(meRes.user);
-        setTunnelUrl(healthRes.tunnel?.url || url);
-        await loadServers();
-      } catch {
-        setAuthToken('');
-      } finally {
-        setBooting(false);
-      }
-    })();
+
+    try {
+      const meRes = await api.me();
+      setUser(meRes.user);
+      await loadServers();
+    } catch {
+      setAuthToken('');
+    } finally {
+      setCheckingBackend(false);
+      setBooting(false);
+    }
   }, [loadServers]);
+
+  useEffect(() => {
+    void initConnection();
+  }, [initConnection]);
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) || null;
 
@@ -159,9 +169,11 @@ export function App() {
   if (!user) {
     return (
       <GatewayLogin
-        onAuthenticated={async (loggedUser, url) => {
+        backendOnline={backendOnline}
+        checkingBackend={checkingBackend}
+        onRetryConnect={() => void initConnection()}
+        onAuthenticated={async (loggedUser) => {
           setUser(loggedUser);
-          setTunnelUrl(url);
           await loadServers();
         }}
       />

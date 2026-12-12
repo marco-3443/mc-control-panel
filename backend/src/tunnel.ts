@@ -82,6 +82,102 @@ class TunnelManager {
     }
   }
 
+  private async upsertGithubFile(
+    repo: string,
+    branch: string,
+    filePath: string,
+    jsonContent: string
+  ): Promise<boolean> {
+    const apiUrl = `https://api.github.com/repos/${repo}/contents/${filePath}`;
+    const headers = {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'mc-host-agent/1.0.0',
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      let existingSha: string | undefined;
+      const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers });
+      if (getRes.ok) {
+        const existing = (await getRes.json()) as { sha?: string };
+        existingSha = existing.sha;
+      } else if (getRes.status !== 404) {
+        return false;
+      }
+
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          message: `chore: update active Cloudflare tunnel URL (${new Date().toISOString()})`,
+          content: Buffer.from(jsonContent, 'utf-8').toString('base64'),
+          branch,
+          ...(existingSha ? { sha: existingSha } : {}),
+        }),
+      });
+
+      return putRes.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async syncTunnelConfig(tunnelUrl: string): Promise<void> {
+    const payload = JSON.stringify(
+      {
+        backendUrl: tunnelUrl,
+        updatedAt: new Date().toISOString(),
+      },
+      null,
+      2
+    );
+
+    // 1. Update local frontend/public/tunnel-config.json if present
+    const localConfigPath = path.resolve(process.cwd(), '../frontend/public/tunnel-config.json');
+    try {
+      if (fs.existsSync(path.dirname(localConfigPath))) {
+        fs.writeFileSync(localConfigPath, payload + '\n', 'utf-8');
+      }
+    } catch {
+      // Ignore local file write errors
+    }
+
+    // 2. Push to GitHub Pages repository via GitHub REST API
+    if (!config.githubToken || !config.githubRepo) {
+      console.warn('[Tunnel] GITHUB_TOKEN not set in backend/.env; skipping GitHub Pages auto-sync.');
+      return;
+    }
+
+    const syncedMain = await this.upsertGithubFile(
+      config.githubRepo,
+      config.githubBranch,
+      'frontend/public/tunnel-config.json',
+      payload + '\n'
+    );
+    if (syncedMain) {
+      console.log(`[Tunnel] Synced tunnel-config.json to ${config.githubRepo} (${config.githubBranch}).`);
+    } else {
+      console.warn(`[Tunnel] Failed to sync tunnel-config.json to ${config.githubRepo} (${config.githubBranch}).`);
+    }
+
+    // Also update gh-pages branch directly if the repo uses a gh-pages branch
+    const branchCheck = await fetch(
+      `https://api.github.com/repos/${config.githubRepo}/branches/gh-pages`,
+      {
+        headers: {
+          Authorization: `Bearer ${config.githubToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'mc-host-agent/1.0.0',
+        },
+      }
+    ).catch(() => null);
+
+    if (branchCheck && branchCheck.ok) {
+      await this.upsertGithubFile(config.githubRepo, 'gh-pages', 'tunnel-config.json', payload + '\n');
+    }
+  }
+
   public async start(port: number): Promise<void> {
     if (!config.enableTunnel) {
       this.status = 'disabled';
@@ -116,6 +212,7 @@ class TunnelManager {
         console.log('  CLOUDFLARE QUICK TUNNEL ACTIVE (HTTPS / WSS)');
         console.log(`  URL: ${this.activeUrl}`);
         console.log('==============================================================\n');
+        void this.syncTunnelConfig(this.activeUrl);
         void this.notifyDiscord(this.activeUrl);
       }
     };
