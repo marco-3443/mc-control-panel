@@ -115,6 +115,14 @@ export const api = {
       tunnel: { status: string; url: string | null };
     }>('/api/system/stats'),
 
+  setupStatus: () => request<{ needsSetup: boolean }>('/api/auth/setup-status'),
+
+  setupOwner: (username: string, password: string) =>
+    request<{ token: string; user: User }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
   login: (username: string, password: string) =>
     request<{ token: string; user: User }>('/api/auth/login', {
       method: 'POST',

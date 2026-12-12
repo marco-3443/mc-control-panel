@@ -30,6 +30,7 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
   const [checkingBackend, setCheckingBackend] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [tunnelUrl, setTunnelUrl] = useState(getBackendUrl());
 
   const [servers, setServers] = useState<ServerItem[]>(() => browserStorage.getCachedServers());
@@ -68,7 +69,26 @@ export function App() {
     setTunnelUrl(url);
 
     const token = getAuthToken();
-    if (!online || !token) {
+    if (!online) {
+      setCheckingBackend(false);
+      setBooting(false);
+      return;
+    }
+
+    try {
+      const setup = await api.setupStatus();
+      setNeedsSetup(setup.needsSetup);
+      if (setup.needsSetup) {
+        setAuthToken('');
+        setCheckingBackend(false);
+        setBooting(false);
+        return;
+      }
+    } catch {
+      // Ignore if setup-status is unavailable
+    }
+
+    if (!token) {
       setCheckingBackend(false);
       setBooting(false);
       return;
@@ -171,8 +191,10 @@ export function App() {
       <GatewayLogin
         backendOnline={backendOnline}
         checkingBackend={checkingBackend}
+        needsSetup={needsSetup}
         onRetryConnect={() => void initConnection()}
         onAuthenticated={async (loggedUser) => {
+          setNeedsSetup(false);
           setUser(loggedUser);
           await loadServers();
         }}

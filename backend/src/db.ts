@@ -105,6 +105,11 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
 
 export function seedDatabase(): void {
@@ -200,6 +205,31 @@ export function recordAuditLog(params: {
     params.arabicMessage,
     params.rawDetails ?? ''
   );
+}
+
+export function isSetupNeeded(): boolean {
+  const meta = db.prepare("SELECT value FROM system_meta WHERE key = 'setup_completed'").get() as
+    | { value: string }
+    | undefined;
+  if (meta?.value === 'true') {
+    return false;
+  }
+
+  const users = db.prepare('SELECT username, password_hash FROM users').all() as Array<{
+    username: string;
+    password_hash: string;
+  }>;
+  if (users.length === 0) {
+    return true;
+  }
+  if (users.length === 1 && users[0].username === 'admin') {
+    return bcrypt.compareSync('admin123', users[0].password_hash);
+  }
+  return false;
+}
+
+export function markSetupCompleted(): void {
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('setup_completed', 'true')").run();
 }
 
 seedDatabase();

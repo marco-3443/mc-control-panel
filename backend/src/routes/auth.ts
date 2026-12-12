@@ -1,7 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
-import { db, getRoleArabicLabel, recordAuditLog, type UserRole, type UserRow } from '../db.js';
+import {
+  db,
+  getRoleArabicLabel,
+  isSetupNeeded,
+  markSetupCompleted,
+  recordAuditLog,
+  type UserRole,
+  type UserRow,
+} from '../db.js';
 import { authenticate, requireRoles, signToken } from '../auth.js';
 
 const loginSchema = z.object({
@@ -21,6 +29,72 @@ const updateUserSchema = z.object({
 });
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/auth/setup-status', async () => {
+    return { needsSetup: isSetupNeeded() };
+  });
+
+  app.post('/api/auth/setup', async (request, reply) => {
+    if (!isSetupNeeded()) {
+      return reply.code(403).send({ error: 'تم إكمال إعداد حساب المالك مسبقاً' });
+    }
+
+    const parsed = createUserSchema.pick({ username: true, password: true }).safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'يرجى إدخال اسم مستخدم (حرفين على الأقل) وكلمة مرور (4 أحرف على الأقل)',
+      });
+    }
+
+    const { username, password } = parsed.data;
+    const hash = bcrypt.hashSync(password, 10);
+
+    const users = db.prepare('SELECT id, username FROM users').all() as Array<{
+      id: number;
+      username: string;
+    }>;
+
+    let ownerId: number;
+    if (users.length === 1 && users[0].username === 'admin') {
+      db.prepare('UPDATE users SET username = ?, password_hash = ?, role = ? WHERE id = ?').run(
+        username,
+        hash,
+        'owner',
+        users[0].id
+      );
+      ownerId = users[0].id;
+    } else {
+      const result = db
+        .prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
+        .run(username, hash, 'owner');
+      ownerId = Number(result.lastInsertRowid);
+    }
+
+    markSetupCompleted();
+
+    const token = signToken({
+      userId: ownerId,
+      username,
+      role: 'owner',
+    });
+
+    recordAuditLog({
+      userId: ownerId,
+      username,
+      role: 'owner',
+      action: 'owner_setup',
+      arabicMessage: `قام المالك (${username}) بإعداد حساب المالك الأول للوحة التحكم.`,
+    });
+
+    return reply.code(201).send({
+      token,
+      user: {
+        id: ownerId,
+        username,
+        role: 'owner',
+      },
+    });
+  });
+
   app.post('/api/auth/login', async (request, reply) => {
     const parsed = loginSchema.safeParse(request.body);
     if (!parsed.success) {
