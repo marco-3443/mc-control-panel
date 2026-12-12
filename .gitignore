@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.env
+backend/data/
+backend/servers/
+backend/backups/
+backend/bin/
